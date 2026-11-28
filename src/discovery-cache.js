@@ -98,7 +98,8 @@ export class DiscoveryCache {
         for (let attempt = 0; attempt < 50; attempt++) {
           try { handle = openSync(lock, 'wx', 0o600); break; }
           catch (error) {
-            if (error.code !== 'EEXIST') return;
+            // Windows can report a sharing violation while another writer removes its lock.
+            if (error.code !== 'EEXIST' && !(process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code))) return;
             try { if (Date.now() - statSync(lock).mtimeMs > 30000) unlinkSync(lock); } catch {}
             await sleep(10);
           }

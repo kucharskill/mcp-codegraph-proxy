@@ -170,7 +170,7 @@ test('two fixture processes merge concurrent discovery writes under a short lock
     const file = readdirSync(o.directory).find(name => name.endsWith('.json'));
     const lock = join(o.directory, file + '.lock'); writeFileSync(lock, '');
     const responses = Promise.all([a.request('resources/list'), b.request('prompts/list')]);
-    await sleep(60); unlinkSync(lock); await responses;
+    await sleep(60); unlinkSync(lock); for (const response of await responses) assert.equal(response.error, undefined, JSON.stringify(response.error));
   } finally { await Promise.all([a.close(), b.close()]); }
   const doc = JSON.parse(readFileSync(join(o.directory, readdirSync(o.directory).find(name => name.endsWith('.json'))), 'utf8'));
   assert.ok(doc.entries.some(entry => entry.method === 'resources/list'), a.errors() + b.errors()); assert.ok(doc.entries.some(entry => entry.method === 'prompts/list'), a.errors() + b.errors());
