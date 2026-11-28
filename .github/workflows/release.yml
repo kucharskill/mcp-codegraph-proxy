@@ -1,23 +1,51 @@
 name: Release
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: npm-release
   cancel-in-progress: false
+  queue: max
 jobs:
-  check:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      releases: ${{ steps.queue.outputs.releases }}
+      has_releases: ${{ steps.queue.outputs.has_releases }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - id: queue
+        name: Reserve a version for every unpublished source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish.mjs plan
+  check:
+    needs: plan
+    if: needs.plan.outputs.has_releases == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.releases) }}
+        os: [ubuntu-latest, windows-latest]
+        node: ['22', '24']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.release.commit }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts
       - run: npm run release:prepare
       - name: Packed package smoke
@@ -27,24 +55,33 @@ jobs:
           npm install --prefix .tmp/installed --ignore-scripts "./.tmp/releases/$(node -p 'require("./.tmp/releases/archive.json").filename')"
           cd .tmp/outside
           node ../../scripts/smoke.mjs ../installed/node_modules/mcp-codegraph-proxy/src/cli.js
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        with:
+          name: ${{ matrix.release.tag }}
+          path: .tmp/releases/
+          retention-days: 30
   publish:
-    needs: check
+    needs: [plan, check]
+    if: needs.plan.outputs.has_releases == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: npm run release:prepare
-      - name: Verify release and publish
-        run: node scripts/publish.mjs
-      - name: Create GitHub Release
+      - uses: actions/download-artifact@v8
+        with:
+          path: .tmp/artifacts
+      - name: Publish checked archives and complete GitHub Releases in order
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          RELEASES: ${{ needs.plan.outputs.releases }}
+        run: node scripts/publish.mjs publish
