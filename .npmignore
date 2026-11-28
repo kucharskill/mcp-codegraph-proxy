@@ -1,0 +1,6 @@
+.local/
+AGENTS.md
+docs/releasing.md
+.tmp/
+.env
+env-startup.jsonl

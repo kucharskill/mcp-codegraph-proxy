@@ -43,7 +43,7 @@ function versionCommit(cwd, source, version) {
       git(cwd, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`], { env });
     }
     const tree = git(cwd, ['write-tree'], { env });
-    return git(cwd, ['commit-tree', tree, '-p', source], { env, input: `Release v${version}\n\nRelease-Source: ${source}\n` });
+    return git(cwd, ['commit-tree', tree, '-p', source], { env, input: `Release v${version} [skip ci]\n\nRelease-Source: ${source}\n` });
   } finally { rmSync(index, { force: true }); }
 }
 function validateReservation(cwd, entry) {

@@ -21,13 +21,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          token: ${{ secrets.RELEASE_GIT_TOKEN || github.token }}
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - id: queue
         name: Reserve a version for every unpublished source commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_GIT_TOKEN || github.token }}
         run: node scripts/publish.mjs plan
   check:
     needs: plan

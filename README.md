@@ -93,16 +93,4 @@ Other upstream configuration is inherited, with the `CODEGRAPH_NO_DAEMON=1` poli
 
 For local troubleshooting, each MCP adapter startup appends its original environment to `mcp-codegraph-proxy/discovery/env-startup.jsonl` in the user's temporary directory. This file can contain credentials. Keep it local. A failed diagnostic write does not affect startup.
 
-## Development
-
-```sh
-npm ci
-node src/cli.js --help
-npm run check
-npm run release:prepare
-node scripts/smoke.mjs
-```
-
-Direct `node src/cli.js` uses the local worker. The official backend resolves through npx. Tests and smoke checks use synthetic projects under `.tmp/`.
-
-See [execution details](https://github.com/kucharskill/mcp-codegraph-proxy/blob/main/docs/architecture.md) for protocol, cache and process ownership behavior, and [release automation](https://github.com/kucharskill/mcp-codegraph-proxy/blob/main/docs/automation.md) for the source-to-release flow. MIT licensed.
+MIT licensed.

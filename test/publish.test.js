@@ -65,6 +65,7 @@ test('release queue includes each documentation/runtime commit and retries assig
   assert.equal(JSON.parse(readFileSync(join(f.cwd, 'package.json'))).version, '0.4.4');
   for (const entry of queue) {
     assert.equal(git(f.cwd, 'show', '-s', '--format=%P', entry.commit), entry.source);
+    assert.match(git(f.cwd, 'show', '-s', '--format=%B', entry.commit), /\[skip ci\]/);
     assert.equal(JSON.parse(git(f.cwd, 'show', `${entry.commit}:package.json`)).version, entry.version);
     assert.equal(JSON.parse(git(f.cwd, 'show', `${entry.commit}:package-lock.json`)).packages[''].version, entry.version);
     assert.equal(git(f.cwd, 'ls-remote', 'origin', `refs/tags/${entry.tag}`).split(/\s/)[0], git(f.cwd, 'rev-parse', entry.tag));
