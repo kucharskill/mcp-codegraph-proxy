@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +59,7 @@ function validateReservation(cwd, entry) {
 
 // Tags reserve versions before checks/publication; retries reuse that reservation.
 // Version commits live on tags instead of main to prevent recursive release events.
-export async function planReleases(cwd, api, { target = 'HEAD', start = baseline } = {}) {
+export async function planReleases(cwd, api, { target = 'HEAD', start = baseline, registry = fetch } = {}) {
   git(cwd, ['merge-base', '--is-ancestor', start, target]);
   const sources = git(cwd, ['rev-list', '--reverse', '--topo-order', `${start}..${target}`]).split('\n').filter(Boolean);
   const tags = git(cwd, ['tag', '--list', 'v*']).split('\n').filter(tag => /^v\d+\.\d+\.\d+$/.test(tag));
@@ -75,6 +75,8 @@ export async function planReleases(cwd, api, { target = 'HEAD', start = baseline
     reservations.set(entry.source, entry);
   }
   const pending = [];
+  const exceptionFile = join(cwd, '.github', 'release-exceptions.json');
+  const exceptions = existsSync(exceptionFile) ? JSON.parse(readFileSync(exceptionFile, 'utf8')) : {};
   for (const source of sources) {
     let entry = reservations.get(source);
     if (!entry) {
@@ -86,6 +88,14 @@ export async function planReleases(cwd, api, { target = 'HEAD', start = baseline
     // Also retries a reservation whose previous tag push failed.
     git(cwd, ['push', 'origin', `refs/tags/${entry.tag}`]);
     const release = await api(`/releases/tags/${entry.tag}`);
+    const exception = exceptions[source];
+    if (exception) {
+      if (exception.version !== entry.version || typeof exception.reason !== 'string' || !exception.reason.trim() || (release && !release.draft)) throw new Error(`Invalid unpublished release exception: ${entry.tag}`);
+      const published = await registry(`https://registry.npmjs.org/mcp-codegraph-proxy/${entry.version}?verify=${Date.now()}`);
+      if (published.status !== 404) throw new Error(`Cannot quarantine a published or unverified version: ${entry.tag}`);
+      console.log(`Unpublished release ${entry.tag} quarantined: ${exception.reason}`);
+      continue;
+    }
     if (!release || release.draft) pending.push(entry);
   }
   return pending;

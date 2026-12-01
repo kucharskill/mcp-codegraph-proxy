@@ -128,3 +128,18 @@ test('failed publication leaves the same source/version pending and blocks later
   assert.equal(attempts, 1); assert.equal(f.releases.size, 0);
   assert.deepEqual(await planReleases(f.cwd, f.api, { start: f.start }), entries);
 });
+
+test('an explicit exception quarantines an unpublished version without moving its tag or skipping later commits', async () => {
+  const f = fixture(); const failed = f.commit('runtime.js', 'Broken platform dependency');
+  f.commit('README.md', 'Correct dependency');
+  const entries = await planReleases(f.cwd, f.api, { start: f.start });
+  const originalTag = git(f.cwd, 'rev-parse', entries[0].tag);
+  mkdirSync(join(f.cwd, '.github'));
+  writeFileSync(join(f.cwd, '.github', 'release-exceptions.json'), JSON.stringify({ [failed]: { version: entries[0].version, reason: 'Unpublished platform regression' } }));
+  const options = { start: f.start, registry: async () => ({ status: 404 }) };
+  assert.deepEqual(await planReleases(f.cwd, f.api, options), [entries[1]]);
+  assert.equal(git(f.cwd, 'rev-parse', entries[0].tag), originalTag);
+  await assert.rejects(planReleases(f.cwd, f.api, { ...options, registry: async () => ({ status: 200 }) }), /Cannot quarantine/);
+  f.releases.set(`/releases/tags/${entries[0].tag}`, { tag_name: entries[0].tag });
+  await assert.rejects(planReleases(f.cwd, f.api, options), /Invalid unpublished release exception/);
+});

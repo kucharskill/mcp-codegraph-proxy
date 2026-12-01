@@ -1,0 +1,6 @@
+{
+  "ec5719a78388ea3ee1fe3eb4d75585ac91bd56a7": {
+    "version": "0.4.8",
+    "reason": "Windows checks failed because cross-spawn 7.1.0 resolves PATH batch commands from the working directory. Replaced by a release using the corrected 7.1.2 dependency; the original tag remains available for inspection."
+  }
+}
