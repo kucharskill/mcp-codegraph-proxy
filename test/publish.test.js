@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -142,4 +142,15 @@ test('an explicit exception quarantines an unpublished version without moving it
   await assert.rejects(planReleases(f.cwd, f.api, { ...options, registry: async () => ({ status: 200 }) }), /Cannot quarantine/);
   f.releases.set(`/releases/tags/${entries[0].tag}`, { tag_name: entries[0].tag });
   await assert.rejects(planReleases(f.cwd, f.api, options), /Invalid unpublished release exception/);
+});
+
+test('a single downloaded artifact may be flat without changing the checked package', async () => {
+  const f = fixture(); f.commit('README.md', 'Usage');
+  const entries = await planReleases(f.cwd, f.api, { start: f.start });
+  const { dir, metadata } = archive(f.cwd, entries[0]);
+  const root = join(f.cwd, '.tmp', 'artifacts');
+  for (const name of ['archive.json', metadata.filename]) renameSync(join(dir, name), join(root, name));
+  let uploaded = false;
+  await publishReleases(f.cwd, entries, f.api, { registry: async () => uploaded ? { ok: true, json: async () => ({ dist: { integrity: metadata.integrity } }) } : { ok: false, status: 404 }, publish: async file => { assert.equal(file, join(root, metadata.filename)); uploaded = true; } });
+  assert.equal(uploaded, true); assert.equal(f.releases.size, 1);
 });

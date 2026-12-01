@@ -93,11 +93,18 @@ for (const mode of modes) for (const shutdown of ['close', 'idle']) {
       else assert.ok(JSON.stringify(result).includes('greet'));
     }
     await explore(b);
+    const modeBeforeRebuild = JSON.parse(readFileSync(join(project, '.codegraph', 'writer.pid'), 'utf8')).mode;
+    const initialStatus = await call(b, 'codegraph_status', { projectPath: project });
+    assert.ok(!initialStatus.isError);
+    const { indexPath } = JSON.parse(initialStatus.content[0].text);
+    const fallbackRebuild = await call(b, 'codegraph_index', { indexPath });
+    assert.ok(!fallbackRebuild.isError, JSON.stringify(fallbackRebuild));
+    await explore(b);
     const c = await open('discovery'); await c.close(); await explore(b);
     const reader = await open('reader'); await explore(reader);
     const status = await call(b, 'codegraph_status', { projectPath: project });
     assert.ok(!status.isError, JSON.stringify(status));
-    const { indexPath } = JSON.parse(status.content[0].text);
+    assert.equal(JSON.parse(status.content[0].text).indexPath, indexPath);
     for (const name of ['codegraph_index']) {
       const result = await call(b, name, { indexPath });
       assert.ok(!result.isError, `${name}: ${JSON.stringify(result)}`);
@@ -108,7 +115,7 @@ for (const mode of modes) for (const shutdown of ['close', 'idle']) {
     await syncWithBusyCheck(b, indexPath);
     await explore(reader, 'afterPeerRebuildMarker');
     await explore(b, 'afterPeerRebuildMarker');
-    console.log(JSON.stringify({ mode, shutdown, upstream: upstream.version, concurrentClients: 'passed', ownerLossRecovery: 'passed', discoveryCleanup: 'passed', rebuildWithPeer: 'passed', syncVisibleToPeer: 'passed', busySyncChecked }));
+    console.log(JSON.stringify({ mode, shutdown, upstream: upstream.version, modeBeforeRebuild, concurrentClients: 'passed', ownerLossRecovery: 'passed', rebuildAfterOwnerLoss: 'passed', discoveryCleanup: 'passed', rebuildWithPeer: 'passed', syncVisibleToPeer: 'passed', busySyncChecked }));
   } catch (error) {
     for (const peer of peers) console.error(`${mode}/${peer.label}: ${peer.logs()}`);
     throw error;

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { relative, isAbsolute, sep } from 'node:path';
+import { realpathSync, readFileSync } from 'node:fs';
+import { relative, isAbsolute, sep, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { startChild } from './child.js';
 import { log } from './meta.js';
@@ -255,8 +255,9 @@ export class Proxy {
   }
   disconnected(failure) {
     const generation = this.generation;
+    const localRunning = this.role === 'worker' && this.maintenance && this.localController && !this.closed;
     // Let the adapter drain this worker before a caller can submit its next request.
-    if (this.role === 'worker' && !this.closed) this.send({ jsonrpc: '2.0', method: 'notifications/mcp-codegraph-proxy/closing' });
+    if (this.role === 'worker' && !this.closed && !localRunning) this.send({ jsonrpc: '2.0', method: 'notifications/mcp-codegraph-proxy/closing' });
     this.child = undefined; this.generation = undefined;
     clearTimeout(this.timer); this.bootstrap?.reject(failure ?? new Error('Backend disconnected'));
     this.catalogRequest?.reject(failure ?? new Error('Backend disconnected'));
@@ -270,7 +271,7 @@ export class Proxy {
     this.rootIds.clear();
     this.notifyDrained();
     log({ role: this.role, event: 'backend-disconnected' });
-    if (this.role === 'worker' && !this.closed) void this.close('upstream-disconnected');
+    if (this.role === 'worker' && !this.closed && !localRunning) void this.close('upstream-disconnected');
   }
   arm() {
     clearTimeout(this.timer);
@@ -304,10 +305,16 @@ export class Proxy {
       if (this.closed) throw new Error('Worker is closing');
       // Shared CodeGraph coordinates CLI writes itself. Closing its owner here
       // can kill the daemon and race other clients' fallback/rebuild leases.
-      let keepReader = this.sharedBackend;
+      let keepReader = this.sharedBackend && Boolean(args.indexPath);
       if (keepReader && args.projectPath) {
         const path = relative(args.projectPath, realpathSync(this.cwd));
         keepReader = path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+      }
+      if (keepReader) {
+        // A shared session can become a local fallback after its daemon exits.
+        // Read the upstream mode only; never change its lock or terminate its PID.
+        try { keepReader = JSON.parse(readFileSync(join(args.indexPath, 'writer.pid'), 'utf8')).mode === 'daemon'; }
+        catch { keepReader = false; }
       }
       if (tool.exclusive !== false && !keepReader) {
         const child = this.child; this.child = undefined; this.generation = undefined;

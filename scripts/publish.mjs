@@ -117,7 +117,11 @@ export async function publishReleases(cwd, entries, api, { registry = fetch, pub
 } } = {}) {
   for (const entry of entries) {
     validateReservation(cwd, entry);
-    const { archive, filename } = checkedArchive(join(cwd, '.tmp', 'artifacts', entry.tag), entry);
+    const root = join(cwd, '.tmp', 'artifacts');
+    const named = join(root, entry.tag);
+    // download-artifact can flatten a single artifact even with merge disabled.
+    const directory = entries.length === 1 && !existsSync(join(named, 'archive.json')) ? root : named;
+    const { archive, filename } = checkedArchive(directory, entry);
     const url = `https://registry.npmjs.org/mcp-codegraph-proxy/${entry.version}?verify=${Date.now()}`;
     let response = await registry(url);
     if (response.ok) {

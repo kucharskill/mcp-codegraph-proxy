@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { Proxy } from '../src/proxy.js';
 import { runnerMode } from '../src/cli.js';
@@ -195,7 +195,10 @@ test('invalid index request preserves the existing reader; failure is a tool res
 
 test('shared backend stays connected during a coordinated local mutation', async () => {
   let executed = false;
-  const f = fixture({ role: 'worker', sharedBackend: true, localTool: { definition: indexTool, validate: async x => x, execute: async () => { executed = true; return { content: [] }; } } });
+  mkdirSync('.tmp', { recursive: true });
+  const projectPath = mkdtempSync(resolve('.tmp/shared-reader-')), indexPath = join(projectPath, '.codegraph'); mkdirSync(indexPath);
+  writeFileSync(join(indexPath, 'writer.pid'), JSON.stringify({ mode: 'daemon', pid: process.pid }));
+  const f = fixture({ role: 'worker', cwd: projectPath, sharedBackend: true, localTool: { definition: indexTool, validate: async () => ({ projectPath, indexPath }), execute: async () => { executed = true; return { content: [] }; } } });
   try {
     await f.init(); const child = f.p.child;
     f.send({ id: 1, method: 'tools/call', params: { name: 'codegraph_index', arguments: {} } });
@@ -204,6 +207,36 @@ test('shared backend stays connected during a coordinated local mutation', async
     f.send({ id: 2, method: 'tools/call', params: { name: 'fixture_echo', arguments: { afterMutation: true } } });
     assert.equal(JSON.parse((await f.response(2)).result.content[0].text).afterMutation, true);
     assert.equal(f.starts(), 1);
+  } finally { await f.p.close(); }
+});
+
+test('a shared session that fell back to a local writer releases that reader before mutation', async () => {
+  mkdirSync('.tmp', { recursive: true });
+  const projectPath = mkdtempSync(resolve('.tmp/fallback-reader-')), indexPath = join(projectPath, '.codegraph'); mkdirSync(indexPath);
+  writeFileSync(join(indexPath, 'writer.pid'), JSON.stringify({ mode: 'fallback', pid: process.pid }));
+  const f = fixture({ role: 'worker', cwd: projectPath, sharedBackend: true, localTool: { definition: indexTool, validate: async () => ({ projectPath, indexPath }), execute: async () => { assert.equal(f.p.child, undefined); return { content: [] }; } } });
+  try {
+    await f.init(); f.send({ id: 1, method: 'tools/call', params: { name: 'codegraph_index', arguments: {} } });
+    assert.ok(!(await f.response(1)).result.isError);
+    assert.equal(JSON.parse(readFileSync(join(indexPath, 'writer.pid'), 'utf8')).pid, process.pid, 'Upstream metadata is never modified');
+  } finally { await f.p.close(); }
+});
+
+test('upstream reader closure does not abort an independently running CLI mutation', async () => {
+  mkdirSync('.tmp', { recursive: true });
+  const projectPath = mkdtempSync(resolve('.tmp/reader-cli-')), indexPath = join(projectPath, '.codegraph'); mkdirSync(indexPath);
+  writeFileSync(join(indexPath, 'writer.pid'), JSON.stringify({ mode: 'daemon', pid: process.pid }));
+  const f = fixture({ role: 'worker', cwd: projectPath, sharedBackend: true, localTool: { definition: indexTool, validate: async () => ({ projectPath, indexPath }), execute: async (_args, { signal }) => {
+    await f.p.child.close();
+    assert.equal(signal.aborted, false);
+    return { content: [{ type: 'text', text: 'CLI completed' }] };
+  } } });
+  try {
+    await f.init(); f.send({ id: 1, method: 'tools/call', params: { name: 'codegraph_index', arguments: {} } });
+    assert.equal((await f.response(1)).result.content[0].text, 'CLI completed');
+    assert.equal(f.p.closed, false);
+    f.send({ id: 2, method: 'tools/call', params: { name: 'fixture_echo', arguments: { afterReaderExit: true } } });
+    assert.equal(JSON.parse((await f.response(2)).result.content[0].text).afterReaderExit, true);
   } finally { await f.p.close(); }
 });
 
