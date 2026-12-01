@@ -24,7 +24,7 @@ export async function readStatus(args, options) {
 }
 export const syncTool = {
   name: 'codegraph_sync',
-  description: 'Incrementally update the exact indexPath returned by codegraph_status using the official sync --quiet CLI. Updates the whole selected index. Waits for active reads and releases this worker\'s readers before updating. Does not initialize projects or select a parent index.',
+  description: 'Incrementally update the exact indexPath returned by codegraph_status using the official sync CLI. Updates the whole selected index. Waits for this worker\'s active reads and uses upstream coordination for shared backends. Does not initialize projects or select a parent index.',
   inputSchema: indexTool.inputSchema,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
@@ -81,7 +81,7 @@ export const projectTools = [
   { definition: indexTool, validate: validateIndexArguments, execute: rebuildIndex },
   { definition: initTool, validate: validateProjectArguments, execute: (args, options) => executeProjectCommand(args, ['init', '--yes'], options) },
   { definition: statusTool, validate: validateProjectArguments, execute: readStatus, exclusive: false },
-  { definition: syncTool, validate: validateIndexArguments, execute: (args, options) => executeProjectCommand(args, ['sync', '--quiet'], options) },
+  { definition: syncTool, validate: validateIndexArguments, execute: (args, options) => executeProjectCommand(args, ['sync'], options) },
   { definition: affectedTool, validate: validateAffectedArguments, execute: readAffected, exclusive: false },
   { definition: cyclesTool, validate: validateIndexArguments, execute: (args, options) => executeProjectCommand(args, ['cycles', '--json'], { ...options, isSuccessful: cycleCommandSucceeded }), exclusive: false },
 ];

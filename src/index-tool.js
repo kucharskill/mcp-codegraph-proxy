@@ -5,7 +5,7 @@ import { runCommand } from './run-command.js';
 
 export const indexTool = {
   name: 'codegraph_index',
-  description: 'Rebuild the exact existing indexPath returned by codegraph_status, using the current official CLI. Use when the extraction engine changed or a full rebuild is requested. Waits for active reads, releases this worker\'s readers and returns the completed CLI result. Does not initialize projects or select a parent index.',
+  description: 'Rebuild the exact existing indexPath returned by codegraph_status, using the current official CLI. Use when the extraction engine changed or a full rebuild is requested. Waits for this worker\'s active reads, uses upstream coordination for shared backends and returns the completed CLI result. Does not initialize projects or select a parent index.',
   inputSchema: { type: 'object', properties: { indexPath: { type: 'string', description: 'Absolute index directory returned by codegraph_status, e.g. /project/.codegraph. Not the source directory or codegraph.db file.' } }, required: ['indexPath'], additionalProperties: false },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };

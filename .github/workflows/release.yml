@@ -56,6 +56,7 @@ jobs:
           npm install --prefix .tmp/installed --ignore-scripts "./.tmp/releases/$(node -p 'require("./.tmp/releases/archive.json").filename')"
           cd .tmp/outside
           node ../../scripts/smoke.mjs ../installed/node_modules/mcp-codegraph-proxy/src/cli.js
+          node ../../scripts/reliability-smoke.mjs ../installed/node_modules/mcp-codegraph-proxy/src/cli.js
       - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
         with:

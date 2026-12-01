@@ -20,7 +20,7 @@ export async function main(args = process.argv.slice(2)) {
   if (!worker) recordStartupEnvironment();
   const mode = runnerMode();
   const cacheMs = milliseconds('CG_PROXY_DISCOVERY_CACHE_MS', 600000);
-  const backendEnv = { ...process.env, CODEGRAPH_NO_DAEMON: '1' };
+  const backendEnv = { ...process.env };
   const sharedCache = worker || !cacheMs ? undefined : new DiscoveryCache({
     invocation: { command: 'npx', args: ['-y', '--prefer-online', '@colbymchenry/codegraph@latest', 'serve', '--mcp'], cwd: process.cwd(), env: backendEnv },
     ignoreEnv: (process.env.CG_PROXY_CACHE_IGNORE_ENV ?? '').split(',').map(name => name.trim()).filter(Boolean), ttl: cacheMs,
@@ -34,6 +34,7 @@ export async function main(args = process.argv.slice(2)) {
   };
   const proxy = new Proxy({
     role: worker ? 'worker' : 'adapter', target, sharedCache,
+    sharedBackend: !backendEnv.CODEGRAPH_NO_DAEMON || /^(0|false)$/i.test(backendEnv.CODEGRAPH_NO_DAEMON),
     localTools: worker ? projectTools : [],
     env: worker ? backendEnv : process.env,
     idleMs: milliseconds('CG_PROXY_IDLE_MS', 1800000),

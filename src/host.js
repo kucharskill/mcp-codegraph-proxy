@@ -29,7 +29,11 @@ process.stdin.on('data', chunk => {
   child.stdin.on('error', () => {});
   child.stdout.pipe(process.stdout);
   child.once('error', () => { console.error('Failed to start owned process'); process.exit(1); });
-  child.once('exit', code => { clearTimeout(timer); process.exit(code ?? 1); });
+  child.once('close', code => {
+    clearTimeout(timer);
+    // Exit only after the child's pipes and our final response have drained.
+    process.stdout.write('', () => process.exit(code ?? 1));
+  });
   const rest = buffer.subarray(newline + 1);
   buffer = null;
   if (rest.length) child.stdin.write(rest);

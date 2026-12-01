@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { relative, isAbsolute, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { startChild } from './child.js';
 import { log } from './meta.js';
@@ -6,11 +8,12 @@ import { canonical, digest, legacyVersions, cacheableResult } from './discovery-
 const discovery = new Set(['initialize', 'server/discover', 'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list']);
 const cacheable = new Set(['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list']);
 const key = value => JSON.stringify(value);
+export const connectionClosedMessage = 'The CodeGraph connection closed before a result was received. The operation outcome may be unknown. Before retrying, check the index with codegraph_status. No automatic retry was performed.';
 
 /** One pending-request ledger, one deadline, one timer. Only workers expire. */
 export class Proxy {
-  constructor({ target, role, sharedCache, localTools = [], env = process.env, cwd = process.cwd(), idleMs = 1800000, discoveryMs = 60000, cacheMs = 600000, startupMs = 180000, exit = () => {}, spawn = startChild }) {
-    Object.assign(this, { target, role, sharedCache, localTools, env, cwd, idleMs, discoveryMs, cacheMs, startupMs, exit, spawn });
+  constructor({ target, role, sharedCache, sharedBackend = false, localTools = [], env = process.env, cwd = process.cwd(), idleMs = 1800000, discoveryMs = 60000, cacheMs = 600000, startupMs = 180000, exit = () => {}, spawn = startChild }) {
+    Object.assign(this, { target, role, sharedCache, sharedBackend, localTools, env, cwd, idleMs, discoveryMs, cacheMs, startupMs, exit, spawn });
     this.nativeTools = new Set();
     this.pending = new Map(); this.serverPending = new Set(); this.cache = new Map();
     this.rootIds = new Set();
@@ -32,6 +35,10 @@ export class Proxy {
   }
   send(message) { if (!this.closed && !this.output.destroyed) this.output.write(JSON.stringify(message) + '\n'); }
   error(id, code, message) { this.send({ jsonrpc: '2.0', id, error: { code, message } }); }
+  connectionClosed(request) {
+    if (request.method === 'tools/call') this.send({ jsonrpc: '2.0', id: request.id, result: { isError: true, content: [{ type: 'text', text: connectionClosedMessage }] } });
+    else this.error(request.id, -32603, connectionClosedMessage);
+  }
   invalidate() { this.cache.clear(); this.catalogKnown = false; this.sharedCache?.invalidate(); }
   async receive(message) {
     if (!message || typeof message !== 'object' || Array.isArray(message) || message.jsonrpc !== '2.0') {
@@ -99,7 +106,10 @@ export class Proxy {
       this.child.send(message);
     } catch (error) {
       // A disconnect callback may already have answered this request.
-      if (this.pending.delete(id)) this.error(message.id, -32603, error.message);
+      if (this.pending.delete(id)) {
+        if (/Backend disconnected/.test(error.message)) this.connectionClosed(request);
+        else this.error(message.id, -32603, error.message);
+      }
       this.notifyDrained(); this.arm();
     }
   }
@@ -245,12 +255,14 @@ export class Proxy {
   }
   disconnected(failure) {
     const generation = this.generation;
+    // Let the adapter drain this worker before a caller can submit its next request.
+    if (this.role === 'worker' && !this.closed) this.send({ jsonrpc: '2.0', method: 'notifications/mcp-codegraph-proxy/closing' });
     this.child = undefined; this.generation = undefined;
     clearTimeout(this.timer); this.bootstrap?.reject(failure ?? new Error('Backend disconnected'));
     this.catalogRequest?.reject(failure ?? new Error('Backend disconnected'));
     for (const [id, request] of this.pending) {
       if (request.generation !== generation) continue;
-      this.error(request.id, -32603, 'Backend disconnected. Operation outcome may be unknown; no automatic retry was performed.');
+      this.connectionClosed(request);
       request.complete?.();
       this.pending.delete(id);
     }
@@ -290,8 +302,14 @@ export class Proxy {
       await this.starting?.catch(() => {});
       if ([...this.pending.values()].some(request => request.generation) || this.serverPending.size) await new Promise(resolve => this.drainWaiters.add(resolve));
       if (this.closed) throw new Error('Worker is closing');
-      // Mutations detach drained readers so their normal exit does not stop this worker.
-      if (tool.exclusive !== false) {
+      // Shared CodeGraph coordinates CLI writes itself. Closing its owner here
+      // can kill the daemon and race other clients' fallback/rebuild leases.
+      let keepReader = this.sharedBackend;
+      if (keepReader && args.projectPath) {
+        const path = relative(args.projectPath, realpathSync(this.cwd));
+        keepReader = path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+      }
+      if (tool.exclusive !== false && !keepReader) {
         const child = this.child; this.child = undefined; this.generation = undefined;
         await child?.close();
       }

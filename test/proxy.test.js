@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
 import { Proxy } from '../src/proxy.js';
 import { runnerMode } from '../src/cli.js';
 import { indexTool } from '../src/index-tool.js';
@@ -96,8 +98,12 @@ test('backend crash returns unknown outcome without replaying the tool', async (
   const f = fixture();
   try {
     await f.init(); f.send({ id: 1, method: 'tools/call', params: { name: 'fixture_echo', arguments: { crash: true } } });
-    assert.match((await f.response(1)).error.message, /unknown/);
+    const result = (await f.response(1)).result;
+    assert.equal(result.isError, true); assert.match(result.content[0].text, /unknown/); assert.match(result.content[0].text, /codegraph_status/);
     assert.equal(f.starts(), 1);
+    f.send({ id: 2, method: 'tools/call', params: { name: 'fixture_echo', arguments: { recovered: true } } });
+    assert.equal(JSON.parse((await f.response(2)).result.content[0].text).recovered, true);
+    assert.equal(f.starts(), 2);
   } finally { await f.p.close(); }
 });
 test('backend roots requests and client responses pass through', async () => {
@@ -111,11 +117,14 @@ test('backend roots requests and client responses pass through', async () => {
   } finally { await f.p.close(); }
 });
 test('cancellation does not release still-executing work or restart backend', async () => {
+  mkdirSync('.tmp', { recursive: true });
+  const gateFile = join(mkdtempSync(resolve('.tmp/cancel-gate-')), 'release');
   const f = fixture({ role: 'worker', idleMs: 50, discoveryMs: 10 });
   try {
-    await f.init(); f.send({ id: 1, method: 'tools/call', params: { name: 'fixture_echo', arguments: { delay: 120 } } });
+    await f.init(); f.send({ id: 1, method: 'tools/call', params: { name: 'fixture_echo', arguments: { gateFile } } });
     await sleep(15); f.send({ method: 'notifications/cancelled', params: { requestId: 1 } });
     await sleep(60); assert.equal(f.p.pending.size, 1); assert.equal(f.p.closed, false);
+    writeFileSync(gateFile, 'release');
     await f.response(1); assert.equal(f.starts(), 1);
   } finally { await f.p.close(); }
 });
@@ -181,6 +190,45 @@ test('invalid index request preserves the existing reader; failure is a tool res
     await f.init(); f.send({ id: 1, method: 'tools/call', params: { name: 'codegraph_index', arguments: {} } });
     assert.equal((await f.response(1)).result.isError, true);
     assert.equal(f.starts(), 1); assert.ok(f.p.child);
+  } finally { await f.p.close(); }
+});
+
+test('shared backend stays connected during a coordinated local mutation', async () => {
+  let executed = false;
+  const f = fixture({ role: 'worker', sharedBackend: true, localTool: { definition: indexTool, validate: async x => x, execute: async () => { executed = true; return { content: [] }; } } });
+  try {
+    await f.init(); const child = f.p.child;
+    f.send({ id: 1, method: 'tools/call', params: { name: 'codegraph_index', arguments: {} } });
+    assert.ok(!(await f.response(1)).result.isError);
+    assert.equal(executed, true); assert.equal(f.p.child, child);
+    f.send({ id: 2, method: 'tools/call', params: { name: 'fixture_echo', arguments: { afterMutation: true } } });
+    assert.equal(JSON.parse((await f.response(2)).result.content[0].text).afterMutation, true);
+    assert.equal(f.starts(), 1);
+  } finally { await f.p.close(); }
+});
+
+test('a project outside the startup root releases its local fallback reader before mutation', async () => {
+  const projectPath = resolve('.tmp/other-indexed-project');
+  const f = fixture({ role: 'worker', sharedBackend: true, localTool: { definition: indexTool, validate: async () => ({ projectPath }), execute: async () => { assert.equal(f.p.child, undefined); return { content: [] }; } } });
+  try {
+    await f.init();
+    f.send({ id: 1, method: 'tools/call', params: { name: 'codegraph_index', arguments: {} } });
+    assert.ok(!(await f.response(1)).result.isError);
+    assert.equal(f.p.child, undefined);
+    f.send({ id: 2, method: 'tools/call', params: { name: 'fixture_echo', arguments: { afterFallback: true } } });
+    assert.equal(JSON.parse((await f.response(2)).result.content[0].text).afterFallback, true);
+  } finally { await f.p.close(); }
+});
+
+test('normal backend EOF never replaces a completed result with a connection warning', async () => {
+  const f = fixture();
+  try {
+    await f.init();
+    f.send({ id: 1, method: 'tools/call', params: { name: 'fixture_echo', arguments: { closeAfterReply: true } } });
+    assert.equal((await f.response(1)).result.content[0].text, 'completed before close');
+    await f.p.child?.close();
+    const responses = f.messages.filter(message => message.id === 1 && !message.method);
+    assert.equal(responses.length, 1); assert.ok(!responses[0].result.isError);
   } finally { await f.p.close(); }
 });
 test('worker expires after a local index even with upstream readers detached', async () => {

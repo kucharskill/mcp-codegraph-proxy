@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 const version = process.env.FIXTURE_VERSION_FILE ? readFileSync(process.env.FIXTURE_VERSION_FILE, 'utf8') : process.env.FIXTURE_VERSION ?? '1';
 let rootsRequest;
 createInterface({ input: process.stdin }).on('line', line => {
@@ -33,6 +33,11 @@ createInterface({ input: process.stdin }).on('line', line => {
       if (m.params.arguments?.listChanged) console.log(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }));
       if (m.params.name === 'fixture_env') { reply({ content: [{ type: 'text', text: JSON.stringify({ callId: process.env.CODEX_TOOL_CALL_ID, environment: Object.fromEntries((m.params.arguments?.envNames ?? []).map(name => [name, process.env[name]])) }) }] }); break; }
       if (m.params.arguments?.crash) return process.exit(1);
+      if (m.params.arguments?.closeAfterReply) { reply({ content: [{ type: 'text', text: m.params.arguments.replyBytes ? 'x'.repeat(m.params.arguments.replyBytes) : 'completed before close' }] }); return process.stdout.write('', () => process.exit(0)); }
+      if (m.params.arguments?.gateFile) {
+        const timer = setInterval(() => { if (existsSync(m.params.arguments.gateFile)) { clearInterval(timer); reply({ content: [{ type: 'text', text: 'released' }] }); } }, 10);
+        return;
+      }
       if (m.params.arguments?.delay) setTimeout(() => reply({ content: [{ type: 'text', text: 'done' }] }), m.params.arguments.delay);
       else reply({ content: [{ type: 'text', text: JSON.stringify(m.params.arguments) }], ...(process.env.FIXTURE_DISCOVERY_EXTRAS === '1' ? { structuredContent: m.params.arguments } : {}) });
       break;
