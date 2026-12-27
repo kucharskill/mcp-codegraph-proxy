@@ -22,8 +22,10 @@ process.stdin.on('data', chunk => {
   if (newline < 0) return;
   const gate = JSON.parse(buffer.subarray(0, newline).toString());
   if (gate.method !== 'proxy/gate') throw new Error('Missing process gate');
+  const env = { ...process.env };
+  if (launch.codegraphHost && !env.CODEGRAPH_HOST_PPID) env.CODEGRAPH_HOST_PPID = String(process.pid);
   child = spawn(launch.command ?? process.execPath, launch.args, {
-    cwd: launch.cwd, env: process.env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
+    cwd: launch.cwd, env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
     detached: Boolean(launch.protect && process.platform !== 'win32'),
   });
   child.stdin.on('error', () => {});

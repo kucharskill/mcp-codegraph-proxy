@@ -7,13 +7,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { connectionClosedMessage } from '../src/proxy.js';
 
-const modes = ['direct', ...(process.env.CG_PROXY_LAZY_BINARY ? ['lazy'] : [])];
+const modes = ['direct', 'inline', ...(process.env.CG_PROXY_LAZY_BINARY ? ['lazy'] : [])];
 for (const mode of modes) {
   async function peer(t, retention = 5000) {
     mkdirSync('.tmp', { recursive: true });
     const root = mkdtempSync(resolve('.tmp/sdk-recovery-'));
     const options = { cwd: root, directory: join(root, 'cache'), starts: join(root, 'starts'), worker: true, ttl: 0, retention };
-    const args = [resolve('test/cache-runner.js'), JSON.stringify(options)];
+    const args = [resolve(mode === 'inline' ? 'test/inline-runner.js' : 'test/cache-runner.js'), JSON.stringify(options)];
     const transport = new StdioClientTransport({
       command: mode === 'lazy' ? resolve(process.env.CG_PROXY_LAZY_BINARY) : process.execPath,
       args: mode === 'lazy' ? ['--cache-dir', join(root, 'lazy-cache'), '--cache-ttl-ms', '0', '--idle-ms', '250', '--', process.execPath, ...args] : args,
@@ -26,7 +26,7 @@ for (const mode of modes) {
     await client.listTools({}, { timeout: 10000 });
     const call = args => client.callTool({ name: 'fixture_echo', arguments: args }, undefined, { timeout: 10000 });
     const starts = () => readFileSync(options.starts, 'utf8').trim().split('\n').length;
-    return { client, call, starts, errors: () => errors };
+    return { client, call, starts, transport, pidsFile: join(root, 'pids.json'), errors: () => errors };
   }
 
   test(`SDK ${mode}: interrupted call returns one actionable tool error and the next call reconnects`, async t => {
@@ -67,5 +67,19 @@ for (const mode of modes) {
     const next = await p.call({ afterIdle: true });
     assert.ok(!next.isError, JSON.stringify(next));
     assert.ok(p.starts() > starts, 'An idle executor is replaced on demand');
+  });
+  if (mode === 'inline') test('SDK inline: a forcibly killed adapter leaves no owned host or backend', { skip: process.platform !== 'win32' }, async t => {
+    const p = await peer(t, 60000);
+    const owned = JSON.parse(readFileSync(p.pidsFile, 'utf8'));
+    assert.equal(owned.length, 2);
+    process.kill(p.transport.pid, 'SIGKILL');
+    for (const pid of owned) {
+      let alive = true;
+      for (let attempt = 0; attempt < 50; attempt++) {
+        try { process.kill(pid, 0); } catch { alive = false; break; }
+        await sleep(50);
+      }
+      assert.equal(alive, false, `Owned process survived adapter crash: ${pid}`);
+    }
   });
 }

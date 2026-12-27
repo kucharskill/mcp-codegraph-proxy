@@ -20,6 +20,7 @@ export class Proxy {
     this.localRootIds = new Set();
     this.expiresAt = 0; this.closed = false;
     this.drainWaiters = new Set();
+    this.lifecycle = new AbortController();
   }
   connect(input, output) {
     this.output = output;
@@ -141,7 +142,7 @@ export class Proxy {
     if (this.starting) return this.starting;
     if (this.child) return;
     if (!this.starting) this.starting = (async () => {
-      const resolved = await this.target();
+      const resolved = await this.target(this.lifecycle.signal);
       if (this.closed) throw new Error('Proxy is closing');
       const generation = Symbol(); this.generation = generation; this.catalogKnown = false;
       const child = await this.spawn(resolved.args, {
@@ -338,6 +339,7 @@ export class Proxy {
     if (this.stopping) return this.stopping;
     if (this.role === 'worker' && reason === 'idle-expired') this.send({ jsonrpc: '2.0', method: 'notifications/mcp-codegraph-proxy/closing' });
     this.closed = true; clearTimeout(this.timer);
+    this.lifecycle.abort();
     this.catalogRequest?.reject(new Error('Proxy is closing'));
     this.rootLookup?.resolve();
     for (const request of this.pending.values()) request.complete?.();

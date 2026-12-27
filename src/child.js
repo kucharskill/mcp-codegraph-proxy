@@ -2,11 +2,13 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createJob } from './job.js';
+import { upstreamLaunch } from './upstream-launch.js';
 
 export async function startChild(args, { env = process.env, cwd = process.cwd(), onmessage, onclose } = {}) {
   const job = await createJob();
+  const launch = upstreamLaunch(args);
   const child = spawn(process.execPath, [fileURLToPath(new URL('./host.js', import.meta.url))], {
-    env: { ...env, CG_PROXY_HOST: JSON.stringify({ args, cwd, protect: true }) }, cwd,
+    env: { ...env, CG_PROXY_HOST: JSON.stringify({ ...launch, cwd, protect: true }) }, cwd,
     stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
   });
   let exited = false;

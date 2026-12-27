@@ -1,14 +1,16 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createJob } from './job.js';
+import { upstreamLaunch } from './upstream-launch.js';
 
 /** Capture non-MCP CLI output. Cancellation completes only when the process exits. */
 export async function runCommand(args, { signal, env = process.env, cwd = process.cwd() } = {}) {
   signal?.throwIfAborted();
   const job = await createJob();
+  const launch = upstreamLaunch(args);
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [fileURLToPath(new URL('./host.js', import.meta.url))], {
-      cwd, env: { ...env, CG_PROXY_HOST: JSON.stringify({ args, cwd, protect: true }) },
+      cwd, env: { ...env, CG_PROXY_HOST: JSON.stringify({ ...launch, cwd, protect: true }) },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
     const limit = 65536;

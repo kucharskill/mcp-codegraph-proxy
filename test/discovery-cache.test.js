@@ -71,10 +71,11 @@ test('session/progress responses are skipped whole while schema property names r
   assert.deepEqual(c.get(context, 'schema', 'tools/list').entry.result, schema);
 });
 
-test('expiry, malformed or old documents and invalid metadata safely miss', async () => {
+test('expiry, malformed or old documents and invalid metadata safely miss', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const c = cache({ ttl: 25 });
   c.put(context, 'init', 'initialize', initialized, c.revision(), identity); await c.flush();
-  assert.ok(c.get(context, 'init', 'initialize').entry); await sleep(40);
+  assert.ok(c.get(context, 'init', 'initialize').entry); t.mock.timers.tick(40);
   assert.equal(c.get(context, 'init', 'initialize').entry, undefined);
   for (const text of ['{broken', '{"format":0}', JSON.stringify({ format: 1, revision: c.revision(), identity, entries: [{ context, key: digest('tools'), method: 'tools/list', result: { tools: [{ name: 'bad' }] }, createdAt: Date.now(), expiresAt: Date.now() + 10000 }] })]) {
     writeFileSync(c.file, text); assert.equal(c.get(context, 'tools', 'tools/list').entry, undefined);

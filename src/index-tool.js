@@ -31,7 +31,7 @@ export async function rebuildIndex(args, { signal, env = process.env } = {}) {
 }
 export async function executeProjectCommand(args, command, { signal, env = process.env, positionalPath = true, isSuccessful = result => result.exitCode === 0 } = {}) {
   signal?.throwIfAborted();
-  const resolved = await resolveLatest('@colbymchenry/codegraph');
+  const resolved = await resolveLatest('@colbymchenry/codegraph', { signal });
   signal?.throwIfAborted();
   if (args.indexPath) {
     // CLI readers and sync can fall back to a parent; verify the exact selected index first.
